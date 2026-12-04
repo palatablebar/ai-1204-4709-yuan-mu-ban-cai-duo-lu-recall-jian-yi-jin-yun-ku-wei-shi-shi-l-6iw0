@@ -7,6 +7,7 @@ import json
 import math
 from typing import Any
 
+from timber_lot_recall.cross_batch_consolidator.contracts import AllocationPlan
 from timber_lot_recall.lot_diversifier.contracts import DiversifiedRecallResult
 from timber_lot_recall.lumber_parser.contracts import ParsedSourcingQuery
 from timber_lot_recall.quarantine_block.contracts import QuarantineBatchReport
@@ -124,6 +125,7 @@ def assemble_release_voucher(
     diversified_result: DiversifiedRecallResult,
     ground_truth_lot_ids: list[str] | None = None,
     created_at_iso: str | None = None,
+    allocation_plan: AllocationPlan | None = None,
 ) -> TimberReleaseVoucher:
     funnel = build_funnel_attrition(
         recall_batch=recall_batch,
@@ -153,6 +155,7 @@ def assemble_release_voucher(
 
     overlaps = tuple(c.to_dict() for c in quarantine_report.global_overlaps)
     stamp = created_at_iso or query.query_ts_iso
+    allocation_dict = allocation_plan.to_dict() if allocation_plan is not None else None
     checksum_payload = {
         "query_id": query.query_id,
         "query_ts_iso": query.query_ts_iso,
@@ -161,6 +164,14 @@ def assemble_release_voucher(
         "released_lot_ids": list(released_ids),
         "blocked_lot_ids": list(quarantine_report.blocked_lot_ids),
     }
+    if allocation_plan is not None:
+        checksum_payload["allocation"] = {
+            "plan_id": allocation_plan.plan_id,
+            "plan_status": allocation_plan.plan_status,
+            "allocated_total_m3": round(allocation_plan.allocated_total_m3, 4),
+            "gap_volume_m3": round(allocation_plan.gap_volume_m3, 4),
+            "hold_ids": list(allocation_plan.hold_ids),
+        }
     checksum = hashlib.sha256(
         json.dumps(checksum_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()[:24]
@@ -184,4 +195,5 @@ def assemble_release_voucher(
         funnel=funnel,
         eval_metrics=eval_metrics,
         voucher_checksum=checksum,
+        allocation=allocation_dict,
     )

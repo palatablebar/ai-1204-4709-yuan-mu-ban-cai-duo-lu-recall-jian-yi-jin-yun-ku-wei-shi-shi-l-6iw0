@@ -12,7 +12,8 @@ core.yard_vault (SQLite WAL 持久化底座，零向上依赖)
   ├── M3 quarantine_block ──▶ M1 lumber_parser.contracts
   ├── M4 yard_dispatch    ──▶ M1 lumber_parser.contracts, M3 quarantine_block.contracts
   ├── M6 lot_diversifier  ──▶ M1 lumber_parser.contracts, M5 exposure_debias.contracts
-  └── M7 timber_audit     ──▶ M1..M6 contracts
+  ├── M8 cross_batch_consolidator ──▶ M1/M3/M4/M5 contracts, M4 service
+  └── M7 timber_audit     ──▶ M1..M6 contracts, M8 cross_batch_consolidator.contracts
 
 M2 vector_bm25_mix ──▶ M1 lumber_parser.contracts
 M5 exposure_debias ──▶ M2 vector_bm25_mix.contracts, M4 yard_dispatch.contracts
@@ -33,6 +34,9 @@ M5 exposure_debias ──▶ M2 vector_bm25_mix.contracts, M4 yard_dispatch.cont
 | 采购材积 | `required_volume_m3` | 立方米 (`m3` / 方) |
 | 检疫动作 | `action` | `EMBARGO` (40) > `FUMIGATION_HOLD` (30) > `INSPECTION_PASS` (20) > `EXEMPT` (10) |
 | 放行状态码 | `status_code` | `OK`、`OK_PARTIAL`、`DEGRADED_PARTIAL`、`EMPTY_NO_RECALL_HITS`、`EMPTY_ALL_QUARANTINED`、`EMPTY_ALL_BAYS_FROZEN`、`EMPTY_NO_DISPATCHABLE_LOTS` |
+| 合供方案状态 | `plan_status` | `SINGLE_BATCH_COVERED`（单批直供）、`CROSS_BATCH_FULFILLED`（跨批合供凑足整单）、`CROSS_BATCH_PARTIAL_GAP`（加总仍不足，保留缺口）、`NO_COMPLIANT_SUPPLY`（无合规批次） |
+| 占位状态 | `hold status` | `HELD`（占用中）、`REVOKED`（禁运/冻库命中撤销，不恢复）、`EXPIRED`（装车窗口过期释放） |
+| 拆批标记 | `is_split` | 分配量 < 批次可售材积即为拆批；拆批量下限 `min_split_volume_m3`、单方案拆批次数上限 `max_splits` 为硬约束 |
 
 ## 4. 跨模块状态传播与缓存失效协议
 
@@ -43,6 +47,14 @@ M5 exposure_debias ──▶ M2 vector_bm25_mix.contracts, M4 yard_dispatch.cont
    - 基于全部活跃检疫规则与堆场库位快照重新计算 SHA-256 `state_digest`；
    - 将 `recall_cache` 中所有 `status='VALID'` 的历史记录标记为 `INVALIDATED` 并写入失效时间戳。
 3. `LotDiversifierService` 仅允许读取 `(query_signature, current_state_digest)` 完全匹配且 `status='VALID'` 的缓存记录；状态一旦变动，旧缓存立即失效并触发端到端重算与新凭证生成。
+
+## 4.1 跨批合供与吊装占位协议（M8）
+
+1. M4 门禁保留单批材积/整单库容硬过滤的折损归因，同时将「通过全部安全门禁、仅败于单批材积或整单库容」的批次汇入 `consolidation_pool`，供 M8 跨批合供。
+2. M8 以 M5 去偏综合分对合格批与合供池统一排位，枚举候选子集的 exact（允许拆批精确凑整）/ whole（整批不拆）两态，按成本模型 `缺口罚 + 拆批费 + 吊装作业费 + 短驳费 + 窗口罚` 裁决；加总仍不足时保留缺口（`CROSS_BATCH_PARTIAL_GAP`）。
+3. 吊装余量按实际占用建台账：方案每条放行排位行在 `allocation_holds` 落库一条 `HELD` 占位（有效期 = 装车窗口 `hold_ttl_minutes`），库位余量 = 静态装车能力 − 全部未过期 HELD 占位；同库并发合供共享该台账，余量不重复分给多个批次。占位属于运行态占用，不参与 `state_digest` 计算。
+4. 重跑同 `(query_signature, state_digest)` 仅幂等复用既有占位，不新增占位；下发禁运或冻结库位后，命中批次的 HELD 占位立即置 `REVOKED`（按占位 PIT 创建时点重裁检疫），解冻不恢复，被禁批次永不进入合供池。
+5. 每条凭证的 `allocation` 字段内嵌完整方案（排位行、吊装台账、成本分解、占位号、裁决理由），凭证校验和覆盖方案标识与缺口，支持事后复核。
 
 ## 5. HTTP API 契约
 
@@ -58,3 +70,4 @@ M5 exposure_debias ──▶ M2 vector_bm25_mix.contracts, M4 yard_dispatch.cont
 | `POST /api/bays/freeze` | 冻结或解冻指定堆场库位，返回新状态摘要与失效缓存数 |
 | `GET /api/audit/vouchers` | 分页查看近期落库的防篡改放行审计凭证 |
 | `GET /api/audit/vouchers/{id}` | 按凭证号查询完整漏斗折损、检疫拦截清单与安全评测指标 |
+| `GET /api/holds` | 查看指定时点（`now_ts` 查询参数，默认当前）的活跃吊装占位与各库位占用/余量台账 |

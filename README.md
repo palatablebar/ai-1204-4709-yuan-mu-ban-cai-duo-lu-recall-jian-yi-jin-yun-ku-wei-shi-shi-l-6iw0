@@ -10,13 +10,16 @@
 寻源请求 ─▶ M1 lumber_parser (树种拉丁名/径级单位归一/UTC时点锁定)
          ─▶ M2 vector_bm25_mix (BM25F词法 + 物理属性向量 + RRF/分位数异构融合)
          ─▶ M3 quarantine_block (显式优先级裁决 + 半开时间窗[start,end) + 重叠冲突检出)
-         ─▶ M4 yard_dispatch (堆场库位冻结/装车能力硬过滤 + Point-in-Time历史特征拼装)
+         ─▶ M4 yard_dispatch (堆场库位冻结/装车能力硬过滤 + Point-in-Time历史特征拼装 + 合供池)
          ─▶ M5 exposure_debias (展厅位置IPS去偏 + 极端值稳定LogSumExp/Softmax)
          ─▶ M6 lot_diversifier (产地/树种等级滑窗重排 + 空命中安全态 + 版本联动缓存)
+         ─▶ M8 cross_batch_consolidator (跨批合供放行排位 + 同库吊装余量台账 + 拆批/短驳/窗口成本裁决)
          ─▶ M7 timber_audit (多路召回折损归因 + 空相关集安全指标 + 防篡改放行审计凭证)
 ```
 
-所有跨模块可变状态（检疫禁运令版本 `embargo_revision`、堆场库位冻结状态 `yard_revision`、聚合状态摘要 `state_digest`、时序出库遥测与召回缓存）统一落盘于 `src/timber_lot_recall/core/yard_vault.py` 管理的 SQLite WAL 数据库中。下发新禁运令或冻结堆场库位后，状态版本号递增并自动作废全部陈旧召回缓存。
+所有跨模块可变状态（检疫禁运令版本 `embargo_revision`、堆场库位冻结状态 `yard_revision`、聚合状态摘要 `state_digest`、时序出库遥测、召回缓存与吊装占位台账 `allocation_holds`）统一落盘于 `src/timber_lot_recall/core/yard_vault.py` 管理的 SQLite WAL 数据库中。下发新禁运令或冻结堆场库位后，状态版本号递增、自动作废全部陈旧召回缓存，并即时撤销命中批次的吊装占位（原占位不保留、重跑不新增）。
+
+单批材积不足整单时，M8 将合规批次（含 M4 合供池）按去偏综合分排位后做跨批合供裁决：同库吊装余量按实际占用共享扣减、不重复分给多个批次；拆批可补足缺口但多占吊装并增加短驳，少拆省运力却可能凑不足或错过装车窗口，由成本模型（缺口罚 + 拆批费 + 吊装作业费 + 短驳费 + 窗口罚）确定性裁决；加总仍不足则保留缺口，方案与占位一并写入可复核凭证。
 
 ## 快速启动
 
@@ -41,9 +44,18 @@ PYTHONPATH=src python3 -m timber_lot_recall.cli recall \
   --query-ts "2026-11-15T10:00:00Z" \
   --top-k 5
 
-# 冻结指定堆场库位（自动作废陈旧召回缓存）
+# 冻结指定堆场库位（自动作废陈旧召回缓存并撤销命中占位）
 PYTHONPATH=src python3 -m timber_lot_recall.cli freeze-bay \
   --bay-id LS-C07 --reason "岚山港龙门吊检修封仓"
+
+# 跨批合供：单批不足时多批加总凑单，保留缺口与吊装台账
+PYTHONPATH=src python3 -m timber_lot_recall.cli recall \
+  --query "欧洲云杉 需求150方" \
+  --query-ts "2026-11-15T10:00:00Z" \
+  --top-k 5
+
+# 查阅指定时点的活跃吊装占位与各库位占用台账
+PYTHONPATH=src python3 -m timber_lot_recall.cli holds --now-ts "2026-11-15T10:30:00Z"
 
 # 查阅放行审计凭证
 PYTHONPATH=src python3 -m timber_lot_recall.cli audit --limit 10
@@ -59,7 +71,7 @@ PYTHONPATH=src TIMBER_PORT=8000 python3 -m timber_lot_recall.server
 docker compose up --build
 ```
 
-主要接口：`GET /healthz`、`GET /routes`、`GET /api/state`、`GET /api/bays`、`GET /api/embargoes`、`POST /api/recall`、`POST /api/embargoes`、`POST /api/bays/freeze`、`GET /api/audit/vouchers`、`POST /api/demo`、`POST /api/degraded`。
+主要接口：`GET /healthz`、`GET /routes`、`GET /api/state`、`GET /api/bays`、`GET /api/embargoes`、`POST /api/recall`、`POST /api/embargoes`、`POST /api/bays/freeze`、`GET /api/audit/vouchers`、`GET /api/holds`、`POST /api/demo`、`POST /api/degraded`。
 
 ## 深入文档
 

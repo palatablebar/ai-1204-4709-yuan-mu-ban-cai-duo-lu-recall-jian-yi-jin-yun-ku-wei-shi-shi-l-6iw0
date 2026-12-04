@@ -56,6 +56,7 @@ class YardDispatchService:
         lots: list[TimberLotSpec],
         verdicts_by_lot: dict[str, QuarantineVerdict],
         explicit_telemetry: list[dict[str, Any]] | None = None,
+        include_consolidation_pool: bool = False,
     ) -> DispatchFilterSummary:
         bays = self.load_bays()
         snap = self.vault.get_state_snapshot()
@@ -72,4 +73,5 @@ class YardDispatchService:
             verdicts_by_lot=verdicts_by_lot,
             telemetry_events=telemetry,
             yard_revision=snap.yard_revision,
+            include_consolidation_pool=include_consolidation_pool,
         )

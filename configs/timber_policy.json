@@ -59,5 +59,22 @@
       "INSPECTION_PASS": 20,
       "EXEMPT": 10
     }
+  },
+  "cross_batch_consolidator": {
+    "enabled": true,
+    "max_plan_candidates": 8,
+    "min_split_volume_m3": 2.0,
+    "max_splits": 4,
+    "split_cost_cny": 260.0,
+    "line_cost_cny": 90.0,
+    "short_haul_cost_per_leg_cny": 420.0,
+    "shortfall_penalty_per_m3_cny": 1500.0,
+    "loading_window_minutes": 240.0,
+    "base_handling_minutes": 30.0,
+    "per_line_minutes": 25.0,
+    "per_split_minutes": 20.0,
+    "per_short_haul_minutes": 35.0,
+    "window_violation_penalty_cny": 4000.0,
+    "hold_ttl_minutes": 240.0
   }
 }

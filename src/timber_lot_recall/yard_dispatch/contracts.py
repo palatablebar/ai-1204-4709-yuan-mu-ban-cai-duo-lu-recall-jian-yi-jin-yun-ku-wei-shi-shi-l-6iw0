@@ -122,6 +122,7 @@ class DispatchFilterSummary:
     eligible_candidates: tuple[DispatchCandidate, ...] = ()
     rejected_reasons: dict[str, str] = field(default_factory=dict)
     rejection_counts: dict[str, int] = field(default_factory=dict)
+    consolidation_pool: tuple[DispatchCandidate, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -131,4 +132,6 @@ class DispatchFilterSummary:
             "eligible_candidates": [c.to_dict() for c in self.eligible_candidates],
             "rejected_reasons": dict(self.rejected_reasons),
             "rejection_counts": dict(self.rejection_counts),
+            "consolidation_pool_count": len(self.consolidation_pool),
+            "consolidation_pool": [c.to_dict() for c in self.consolidation_pool],
         }

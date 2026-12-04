@@ -23,6 +23,7 @@ ROUTE_TABLE: list[dict[str, str]] = [
     {"method": "POST", "path": "/api/bays/freeze", "summary": "Freeze/unfreeze yard bay and invalidate cache"},
     {"method": "GET", "path": "/api/audit/vouchers", "summary": "List recent persisted release audit vouchers"},
     {"method": "GET", "path": "/api/audit/vouchers/{id}", "summary": "Fetch a specific release audit voucher"},
+    {"method": "GET", "path": "/api/holds", "summary": "List active hoisting holds and per-bay occupation"},
     {"method": "POST", "path": "/api/demo", "summary": "Execute end-to-end demo workflow"},
     {"method": "POST", "path": "/api/degraded", "summary": "Execute degraded/dirty sourcing scenarios"},
 ]
@@ -120,6 +121,10 @@ def dispatch_request(
             if voucher is None:
                 return int(HTTPStatus.NOT_FOUND), {"error": "voucher_not_found", "voucher_id": voucher_id}
             return int(HTTPStatus.OK), {"voucher": voucher}
+
+        if verb == "GET" and path == "/api/holds":
+            now_ts = query_params.get("now_ts", [None])[0]
+            return int(HTTPStatus.OK), engine.list_hold_ledger(now_ts=now_ts)
 
         if verb == "POST" and path == "/api/demo":
             return int(HTTPStatus.OK), engine.run_demo()

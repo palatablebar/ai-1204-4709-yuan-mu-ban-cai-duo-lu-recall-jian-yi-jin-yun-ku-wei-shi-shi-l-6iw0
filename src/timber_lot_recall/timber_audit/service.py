@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from timber_lot_recall.core.yard_vault import YardVault
+from timber_lot_recall.cross_batch_consolidator.contracts import AllocationPlan
 from timber_lot_recall.lot_diversifier.contracts import DiversifiedRecallResult
 from timber_lot_recall.lumber_parser.contracts import ParsedSourcingQuery
 from timber_lot_recall.quarantine_block.contracts import QuarantineBatchReport
@@ -32,6 +33,7 @@ class TimberAuditService:
         diversified_result: DiversifiedRecallResult,
         ground_truth_lot_ids: list[str] | None = None,
         persist: bool = True,
+        allocation_plan: AllocationPlan | None = None,
     ) -> TimberReleaseVoucher:
         voucher = assemble_release_voucher(
             query=query,
@@ -40,6 +42,7 @@ class TimberAuditService:
             dispatch_summary=dispatch_summary,
             diversified_result=diversified_result,
             ground_truth_lot_ids=ground_truth_lot_ids,
+            allocation_plan=allocation_plan,
         )
         if persist:
             self.vault.save_audit_voucher(voucher.to_dict())

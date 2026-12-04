@@ -89,15 +89,48 @@ def evaluate_yard_dispatch_gate(
     verdicts_by_lot: dict[str, QuarantineVerdict],
     telemetry_events: list[dict[str, Any]],
     yard_revision: int,
+    include_consolidation_pool: bool = False,
 ) -> DispatchFilterSummary:
-    """Apply hard operational gates (quarantine, bay freeze, fumigation, capacity) and assemble PiT features."""
+    """Apply hard operational gates (quarantine, bay freeze, fumigation, capacity) and assemble PiT features.
+
+    When ``include_consolidation_pool`` is enabled, lots that clear every safety gate but fail
+    the single-lot volume or whole-order bay-capacity check are additionally surfaced in
+    ``consolidation_pool`` so the cross-batch consolidator can combine them into one order.
+    Their single-lot rejection reasons are preserved for funnel attrition attribution.
+    """
     eligible: list[DispatchCandidate] = []
+    pool: list[DispatchCandidate] = []
     rejected_reasons: dict[str, str] = {}
     counts: Counter[str] = Counter()
 
     events_by_lot: dict[str, list[dict[str, Any]]] = {}
     for ev in telemetry_events:
         events_by_lot.setdefault(str(ev["lot_id"]), []).append(ev)
+
+    def build_candidate(lot: TimberLotSpec, bay: YardBayState, verdict: QuarantineVerdict | None) -> DispatchCandidate:
+        pit_features = assemble_pit_features(
+            lot=lot,
+            bay=bay,
+            events=events_by_lot.get(lot.lot_id, []),
+            query_ts_epoch=query.query_ts_epoch,
+            required_volume_m3=query.required_volume_m3,
+        )
+        return DispatchCandidate(
+            lot_id=lot.lot_id,
+            bay_id=bay.bay_id,
+            port_name=bay.port_name,
+            species_latin=lot.species_latin,
+            species_common=lot.species_common,
+            origin_region=lot.origin_region,
+            cut_form=lot.cut_form,
+            grade=lot.grade,
+            available_volume_m3=lot.available_volume_m3,
+            dispatch_capacity_m3=bay.dispatch_capacity_m3,
+            unit_price_cny=lot.unit_price_cny,
+            hall_exposure_slot=lot.hall_exposure_slot,
+            quarantine_action=verdict.action if verdict is not None else "CLEAR",
+            pit_features=pit_features,
+        )
 
     for lot in lots:
         verdict = verdicts_by_lot.get(lot.lot_id)
@@ -127,45 +160,24 @@ def evaluate_yard_dispatch_gate(
             counts["NOT_KILN_DRIED"] += 1
             continue
 
-        if lot.available_volume_m3 < query.required_volume_m3:
-            rejected_reasons[lot.lot_id] = (
-                f"INSUFFICIENT_LOT_VOLUME:{lot.available_volume_m3:.1f}<{query.required_volume_m3:.1f}"
-            )
-            counts["INSUFFICIENT_LOT_VOLUME"] += 1
+        volume_shortfall = lot.available_volume_m3 < query.required_volume_m3
+        capacity_shortfall = bay.dispatch_capacity_m3 < query.required_volume_m3
+        if volume_shortfall or capacity_shortfall:
+            if volume_shortfall:
+                rejected_reasons[lot.lot_id] = (
+                    f"INSUFFICIENT_LOT_VOLUME:{lot.available_volume_m3:.1f}<{query.required_volume_m3:.1f}"
+                )
+                counts["INSUFFICIENT_LOT_VOLUME"] += 1
+            else:
+                rejected_reasons[lot.lot_id] = (
+                    f"YARD_DISPATCH_CAPACITY_SHORTFALL:{bay.dispatch_capacity_m3:.1f}<{query.required_volume_m3:.1f}"
+                )
+                counts["YARD_DISPATCH_CAPACITY_SHORTFALL"] += 1
+            if include_consolidation_pool:
+                pool.append(build_candidate(lot, bay, verdict))
             continue
 
-        if bay.dispatch_capacity_m3 < query.required_volume_m3:
-            rejected_reasons[lot.lot_id] = (
-                f"YARD_DISPATCH_CAPACITY_SHORTFALL:{bay.dispatch_capacity_m3:.1f}<{query.required_volume_m3:.1f}"
-            )
-            counts["YARD_DISPATCH_CAPACITY_SHORTFALL"] += 1
-            continue
-
-        pit_features = assemble_pit_features(
-            lot=lot,
-            bay=bay,
-            events=events_by_lot.get(lot.lot_id, []),
-            query_ts_epoch=query.query_ts_epoch,
-            required_volume_m3=query.required_volume_m3,
-        )
-        eligible.append(
-            DispatchCandidate(
-                lot_id=lot.lot_id,
-                bay_id=bay.bay_id,
-                port_name=bay.port_name,
-                species_latin=lot.species_latin,
-                species_common=lot.species_common,
-                origin_region=lot.origin_region,
-                cut_form=lot.cut_form,
-                grade=lot.grade,
-                available_volume_m3=lot.available_volume_m3,
-                dispatch_capacity_m3=bay.dispatch_capacity_m3,
-                unit_price_cny=lot.unit_price_cny,
-                hall_exposure_slot=lot.hall_exposure_slot,
-                quarantine_action=verdict.action if verdict is not None else "CLEAR",
-                pit_features=pit_features,
-            )
-        )
+        eligible.append(build_candidate(lot, bay, verdict))
 
     return DispatchFilterSummary(
         query_ts_epoch=query.query_ts_epoch,
@@ -173,4 +185,5 @@ def evaluate_yard_dispatch_gate(
         eligible_candidates=tuple(eligible),
         rejected_reasons=rejected_reasons,
         rejection_counts=dict(sorted(counts.items())),
+        consolidation_pool=tuple(pool),
     )

@@ -162,6 +162,29 @@ CREATE TABLE IF NOT EXISTS audit_vouchers (
     voucher_json TEXT NOT NULL,
     created_at_iso TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS allocation_holds (
+    hold_id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    query_signature TEXT NOT NULL,
+    state_digest TEXT NOT NULL,
+    lot_id TEXT NOT NULL,
+    bay_id TEXT NOT NULL,
+    rank_no INTEGER NOT NULL,
+    volume_m3 REAL NOT NULL,
+    is_split INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'HELD',
+    created_at_epoch INTEGER NOT NULL,
+    expires_at_epoch INTEGER NOT NULL,
+    revoked_reason TEXT NOT NULL DEFAULT '',
+    revoked_at_epoch INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_holds_bay_status
+    ON allocation_holds (bay_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_holds_sig_digest
+    ON allocation_holds (query_signature, state_digest, status);
 """
 
 
@@ -598,6 +621,128 @@ class YardVault:
                 "SELECT COUNT(*) FROM recall_cache WHERE status = 'INVALIDATED'"
             ).fetchone()[0]
             return {"valid": int(valid), "invalidated": int(invalidated)}
+
+    def insert_holds(self, holds: list[dict[str, Any]]) -> None:
+        """Persist cross-batch allocation hoisting holds (actual bay capacity occupation)."""
+        if not holds:
+            return
+        with self._lock, self._connect() as conn:
+            for hold in holds:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO allocation_holds (
+                        hold_id, plan_id, query_signature, state_digest, lot_id, bay_id,
+                        rank_no, volume_m3, is_split, status, created_at_epoch,
+                        expires_at_epoch, revoked_reason, revoked_at_epoch
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL)
+                    """,
+                    (
+                        hold["hold_id"],
+                        hold["plan_id"],
+                        hold["query_signature"],
+                        hold["state_digest"],
+                        hold["lot_id"],
+                        hold["bay_id"],
+                        int(hold["rank_no"]),
+                        float(hold["volume_m3"]),
+                        1 if hold.get("is_split") else 0,
+                        str(hold.get("status", "HELD")),
+                        int(hold["created_at_epoch"]),
+                        int(hold["expires_at_epoch"]),
+                    ),
+                )
+            conn.commit()
+
+    def list_holds(
+        self,
+        status: str | None = None,
+        query_signature: str | None = None,
+        state_digest: str | None = None,
+        bay_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if query_signature is not None:
+            clauses.append("query_signature = ?")
+            params.append(query_signature)
+        if state_digest is not None:
+            clauses.append("state_digest = ?")
+            params.append(state_digest)
+        if bay_id is not None:
+            clauses.append("bay_id = ?")
+            params.append(bay_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM allocation_holds {where} ORDER BY created_at_epoch, hold_id",
+                params,
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def active_holds(
+        self,
+        now_epoch: int,
+        query_signature: str | None = None,
+        state_digest: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return HELD holds occupying at ``now_epoch``: created <= now < expires (half-open)."""
+        return [
+            hold
+            for hold in self.list_holds(
+                status="HELD",
+                query_signature=query_signature,
+                state_digest=state_digest,
+            )
+            if int(hold["created_at_epoch"]) <= int(now_epoch) < int(hold["expires_at_epoch"])
+        ]
+
+    def bay_hold_volume_map(self, now_epoch: int) -> dict[str, float]:
+        """Sum actually-occupied hoisting volume per bay across all unexpired HELD holds."""
+        occupancy: dict[str, float] = {}
+        for hold in self.active_holds(now_epoch=now_epoch):
+            bay_id = str(hold["bay_id"])
+            occupancy[bay_id] = occupancy.get(bay_id, 0.0) + float(hold["volume_m3"])
+        return occupancy
+
+    def revoke_holds(self, hold_ids: list[str], reason: str, now_epoch: int) -> int:
+        """Mark holds as revoked; revoked occupation is never silently restored."""
+        if not hold_ids:
+            return 0
+        placeholders = ",".join("?" for _ in hold_ids)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                f"""
+                UPDATE allocation_holds
+                   SET status = 'REVOKED',
+                       revoked_reason = ?,
+                       revoked_at_epoch = ?
+                 WHERE hold_id IN ({placeholders})
+                   AND status = 'HELD'
+                """,
+                [reason, int(now_epoch), *hold_ids],
+            )
+            conn.commit()
+            return cur.rowcount
+
+    def sweep_expired_holds(self, now_epoch: int) -> int:
+        """Lazily transition HELD holds past their loading window to EXPIRED."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE allocation_holds
+                   SET status = 'EXPIRED',
+                       revoked_reason = 'LOADING_WINDOW_ELAPSED',
+                       revoked_at_epoch = ?
+                 WHERE status = 'HELD'
+                   AND expires_at_epoch <= ?
+                """,
+                (int(now_epoch), int(now_epoch)),
+            )
+            conn.commit()
+            return cur.rowcount
 
     def save_audit_voucher(self, voucher: dict[str, Any]) -> None:
         with self._lock, self._connect() as conn:

@@ -83,6 +83,7 @@ class TimberReleaseVoucher:
     funnel: FunnelAttritionReport
     eval_metrics: RankingEvalMetrics
     voucher_checksum: str
+    allocation: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,4 +104,5 @@ class TimberReleaseVoucher:
             "funnel": self.funnel.to_dict(),
             "eval_metrics": self.eval_metrics.to_dict(),
             "voucher_checksum": self.voucher_checksum,
+            "allocation": self.allocation,
         }
