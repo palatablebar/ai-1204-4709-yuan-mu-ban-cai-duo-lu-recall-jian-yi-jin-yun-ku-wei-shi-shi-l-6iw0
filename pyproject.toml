@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "timber-lot-recall"
+version = "1.0.0"
+description = "Timber log and sawn lumber multi-channel recall and quarantine embargo yard dispatch engine"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

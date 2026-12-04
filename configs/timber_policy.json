@@ -1,0 +1,63 @@
+{
+  "policy_version": "2026.11-timber-v1",
+  "bm25f": {
+    "k1": 1.35,
+    "field_weights": {
+      "species_latin": 2.6,
+      "species_common": 2.2,
+      "origin_region": 1.7,
+      "grade_tokens": 1.5,
+      "cut_form": 1.3,
+      "lot_notes": 0.9
+    },
+    "field_b": {
+      "species_latin": 0.65,
+      "species_common": 0.70,
+      "origin_region": 0.55,
+      "grade_tokens": 0.60,
+      "cut_form": 0.50,
+      "lot_notes": 0.75
+    }
+  },
+  "hybrid_fusion": {
+    "rrf_k": 45.0,
+    "lexical_weight": 0.56,
+    "vector_weight": 0.44,
+    "quantile_blend": 0.30,
+    "default_top_k": 12
+  },
+  "physical_vector_scales": {
+    "density_kg_m3": [320.0, 1180.0],
+    "moisture_pct": [6.0, 55.0],
+    "diameter_cm": [12.0, 95.0],
+    "length_m": [2.0, 12.0],
+    "grade_ordinal": [1.0, 5.0]
+  },
+  "exposure_debias": {
+    "ips_decay_alpha": 0.72,
+    "ips_min_propensity": 0.08,
+    "ips_max_weight": 4.5,
+    "temperature": 1.0,
+    "feature_weights": {
+      "fusion_score": 0.46,
+      "pit_dispatch_rate": 0.24,
+      "pit_ctr_debiased": 0.18,
+      "bay_readiness_score": 0.12
+    }
+  },
+  "diversifier": {
+    "window_size": 3,
+    "max_per_origin_in_window": 1,
+    "max_per_species_grade_in_window": 1,
+    "diversity_penalty": 0.18,
+    "cache_ttl_seconds": 3600
+  },
+  "quarantine": {
+    "action_severity": {
+      "EMBARGO": 40,
+      "FUMIGATION_HOLD": 30,
+      "INSPECTION_PASS": 20,
+      "EXEMPT": 10
+    }
+  }
+}

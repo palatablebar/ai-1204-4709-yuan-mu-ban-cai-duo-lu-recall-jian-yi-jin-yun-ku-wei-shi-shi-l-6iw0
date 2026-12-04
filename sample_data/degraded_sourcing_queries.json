@@ -1,0 +1,44 @@
+{
+  "scenarios": [
+    {
+      "scenario_id": "SCN-NORMAL-RADIATA",
+      "title": "辐射松原木与板材常规寻源（含疫区单批禁运）",
+      "raw_query": "辐射松 含水率<=28% 径级300mm 6米 需求50方",
+      "query_ts": "2026-11-15T10:00:00Z",
+      "top_k": 5,
+      "ground_truth_lot_ids": ["LOT-NZ-RAD-002", "LOT-CL-RAD-012"]
+    },
+    {
+      "scenario_id": "SCN-DEGRADED-ALL-EMBARGOED",
+      "title": "白蜡木密歇根全拦截+隔离库位冻结场景（触发空命中安全态）",
+      "raw_query": "美国白蜡木 Fraxinus americana 含水率11% 径级33cm 需求20方",
+      "query_ts": "2026-11-15T10:00:00Z",
+      "top_k": 5,
+      "ground_truth_lot_ids": []
+    },
+    {
+      "scenario_id": "SCN-CONFLICT-OAK-EXEMPT",
+      "title": "北美白橡高优豁免压制常规禁运且检出重叠窗口",
+      "raw_query": "北美白橡 FAS 烘干板材 含水率<=12% 密度750kg/m3 需求30方",
+      "query_ts": "2026-11-15T10:00:00Z",
+      "top_k": 4,
+      "ground_truth_lot_ids": ["LOT-US-OAK-006", "LOT-FR-OAK-007"]
+    },
+    {
+      "scenario_id": "SCN-POST-RELEASE-BOUNDARY",
+      "title": "禁运窗口解禁首秒恢复放行（半开区间右端点）",
+      "raw_query": "新西兰辐射松原木 径级340mm 含水率29% 需求40方",
+      "query_ts": "2026-11-20T00:00:00Z",
+      "top_k": 5,
+      "ground_truth_lot_ids": ["LOT-NZ-RAD-001", "LOT-NZ-RAD-002"]
+    },
+    {
+      "scenario_id": "SCN-DIRTY-UNITS-NOISE",
+      "title": "脏数据输入：缺单位、全角符号、异常极大需求量降级处理",
+      "raw_query": "欧洲云杉　Picea abies　直径0.32m　含水率：22％　需求9999方",
+      "query_ts": "2026-11-15T10:00:00Z",
+      "top_k": 4,
+      "ground_truth_lot_ids": ["LOT-FI-SPR-010"]
+    }
+  ]
+}
